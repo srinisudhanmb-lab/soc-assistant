@@ -1,0 +1,4 @@
+gradio[mcp]
+mcp<2
+google-genai
+requests
