@@ -8,7 +8,7 @@ risk score, an AI analyst summary and an MCP tool that AI agents can call.
 - Heuristic 0-100 risk score with reasons, plus domain age (RDAP)
 - AI summary with Gemini
 - Bulk check with CSV report
-- MCP server and example MCP client
+- MCP server, plus an "Ask AI Agent" tab showing each MCP step live
 
 ## Architecture
 ```mermaid

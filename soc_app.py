@@ -1,6 +1,7 @@
 """SOC assistant: risk score, domain age, AI summary and bulk CSV on top of threat_chat."""
 import csv
 import html
+import importlib
 import ipaddress
 import re
 import socket
@@ -12,7 +13,10 @@ from urllib.parse import urlsplit
 
 import gradio as gr
 
+import mcp_client
 import threat_chat as t
+
+importlib.reload(mcp_client)  # Colab caches modules
 
 MODELS = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"]
 TARGET = r"(?:https?://)?(?:[\w-]+\.)+[\w-]+(?:[/?#:]\S*)?|[0-9a-fA-F]*:[0-9a-fA-F:]+"
@@ -193,6 +197,20 @@ def dashboard(target):
     return card(r), "### AI analyst\n" + ai_summary(r), gr.Dataframe(value=rows, headers=["Source", "Result"])
 
 
+async def agent(question):
+    if not (question or "").strip():
+        raise gr.Error("Ask a question, for example: Is 8.8.8.8 safe?")
+    if not t.secret("GEMINI_API_KEY"):
+        raise gr.Error("Add a Gemini API key first")
+    log = []
+    try:
+        async for step in mcp_client.run(demo.local_url + "gradio_api/mcp/", question):
+            log.append(step)
+            yield "\n\n".join(log)
+    except Exception as e:
+        yield "\n\n".join(log + [f"❌ MCP connection failed: {str(e)[:300]}"])
+
+
 def bulk(text, progress=gr.Progress()):
     targets = [x.strip() for x in (text or "").splitlines() if x.strip()][:10]
     if not targets:
@@ -225,6 +243,13 @@ with gr.Blocks(title="AI SOC Assistant") as demo:
         sources = gr.Dataframe(headers=["Source", "Result"], wrap=True, column_widths=["25%", "75%"])
         for trigger in (go.click, query.submit):
             trigger(dashboard, query, [verdict_card, summary, sources], api_visibility="private")
+    with gr.Tab("🤖 Ask AI Agent"):
+        gr.Markdown("**MCP live:** Gemini decides when to call the `investigate` tool.")
+        question = gr.Textbox(placeholder="Is 106.75.213.10 safe? Explain simply.", show_label=False)
+        ask_button = gr.Button("Ask agent", variant="primary")
+        steps = gr.Markdown()
+        for trigger in (ask_button.click, question.submit):
+            trigger(agent, question, steps, api_visibility="private")
     with gr.Tab("💬 Chat"):
         gr.ChatInterface(chat, api_visibility="private")
     with gr.Tab("📋 Bulk check"):

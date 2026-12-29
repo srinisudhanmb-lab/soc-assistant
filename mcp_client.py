@@ -23,32 +23,41 @@ async def generate(client, history, config):
             await asyncio.sleep(3)
 
 
-async def ask(mcp_url, question):
+async def run(mcp_url, question):
+    """Yield each step: tool discovery, the AI's tool calls, results and the answer."""
     client = genai.Client(api_key=t.secret("GEMINI_API_KEY"))
     async with streamablehttp_client(mcp_url) as (read, write, _):
         async with ClientSession(read, write) as session:
             await session.initialize()
             tools = [x for x in (await session.list_tools()).tools if "investigate" in x.name]
-            print("MCP tools found:", [x.name for x in tools])
-            config = types.GenerateContentConfig(tools=[types.Tool(function_declarations=[
-                types.FunctionDeclaration(name=x.name, description=x.description,
-                                          parameters_json_schema=x.inputSchema)
-                for x in tools])])
-            history = [types.Content(role="user", parts=[types.Part(text=question)])]
+            yield f"🔌 MCP client connected. Tools found: {[x.name for x in tools]}"
             try:
+                config = types.GenerateContentConfig(tools=[types.Tool(function_declarations=[
+                    types.FunctionDeclaration(name=x.name, description=x.description,
+                                              parameters_json_schema=x.inputSchema)
+                    for x in tools])])
+                history = [types.Content(role="user", parts=[types.Part(text=question)])]
                 for _ in range(4):
+                    yield "🧠 Gemini is thinking..."
                     reply = await generate(client, history, config)
                     if not reply.function_calls:
-                        print(reply.text)
+                        yield f"✅ **Answer**\n\n{reply.text}"
                         return
                     history.append(reply.candidates[0].content)
                     answers = []
                     for call in reply.function_calls:
-                        print("AI calls:", call.name, dict(call.args))
+                        yield f"🛠️ Gemini calls MCP tool `{call.name}` with `{dict(call.args)}`"
                         result = await session.call_tool(call.name, dict(call.args))
                         text = "\n".join(c.text for c in result.content if c.type == "text")
+                        yield "📥 MCP server returned the threat intel result"
                         answers.append(types.Part(function_response=types.FunctionResponse(
                             id=call.id, name=call.name, response={"result": text})))
                     history.append(types.Content(role="user", parts=answers))
+                yield "Stopped after too many tool calls."
             except Exception as e:
-                print("Failed:", str(e)[:300])
+                yield f"❌ Failed: {str(e)[:300]}"
+
+
+async def ask(mcp_url, question):
+    async for step in run(mcp_url, question):
+        print(step)
